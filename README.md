@@ -194,7 +194,7 @@ SnowBase — это внутренний веб-интерфейс (рабоче
 | `note` 		 | `text` 				 | — 						 | Ограничение длины до 500 символов 															 | Да 				|
 | — 			 | — 					 | — 						 | UNIQUE по комбинации (`rental_id`, `snowboard_id`) — один экземпляр не дублируется в договоре | — 				|
 
-> Дополнительно для правила «одна активная аренда на экземпляр» используется частичная уникальность: среди позиций, чей договор ещё не закрыт, значение `snowboard_id` не повторяется. Это страхует от гонки, когда два оператора одновременно пытаются выдать одну и ту же доску.
+> Правило «одна активная аренда на экземпляр» обеспечивается логикой приложения: оператор может выбрать только доску со статусом «свободен», а при выдаче она переводится в «в прокате» в той же транзакции. Средствами БД дополнительно гарантируется уникальность пары (`rental_id`, `snowboard_id`); при необходимости правило можно усилить триггером.
 
 ---
 
@@ -290,3 +290,154 @@ SnowBase — это внутренний веб-интерфейс (рабоче
 - **3NF** — устранены транзитивные зависимости: характеристики модели не зависят от договора, статус экземпляра не зависит от аренды, данные клиента и сотрудника не дублируются в договоре.
 
 Такая структура позволяет независимо менять справочник моделей, состояние склада и историю аренд, не порождая противоречий, и при этом отвечать на вопрос отчёта о просроченных арендах простым соединением `rentals`, `clients`, `rental_items` и `snowboards`.
+
+---
+
+## 8. ER-диаграмма базы данных
+
+На диаграмме показаны все 6 таблиц, их ключевые поля и связи. Обозначения: `PK` — первичный ключ, `FK` — внешний ключ, `UK` — уникальное поле; символ `||--o{` означает связь «один ко многим».
+
+```mermaid
+erDiagram
+    CLIENTS {
+        bigint id PK
+        text full_name
+        varchar phone UK
+        varchar email UK
+        date birth_date
+        timestamptz created_at
+    }
+
+    EMPLOYEES {
+        bigint id PK
+        text full_name
+        varchar phone UK
+        varchar email UK
+        varchar position
+        date hired_at
+        boolean is_active
+    }
+
+    SNOWBOARD_MODELS {
+        bigint id PK
+        varchar brand
+        varchar model_name
+        varchar board_type
+        smallint length_cm
+        smallint stiffness
+    }
+
+    SNOWBOARDS {
+        bigint id PK
+        bigint model_id FK
+        varchar inventory_number UK
+        varchar status
+        date purchase_date
+        date last_service_at
+    }
+
+    RENTALS {
+        bigint id PK
+        bigint client_id FK
+        bigint employee_id FK
+        varchar status
+        timestamptz opened_at
+        timestamptz planned_return_at
+        timestamptz actual_return_at
+        numeric deposit
+        numeric total_amount
+    }
+
+    RENTAL_ITEMS {
+        bigint id PK
+        bigint rental_id FK
+        bigint snowboard_id FK
+        numeric daily_rate
+    }
+
+    SNOWBOARD_MODELS ||--o{ SNOWBOARDS : "одна модель — много экземпляров"
+    CLIENTS ||--o{ RENTALS : "один клиент — много аренд"
+    EMPLOYEES ||--o{ RENTALS : "один сотрудник — много аренд"
+    RENTALS ||--o{ RENTAL_ITEMS : "один договор — много позиций"
+    SNOWBOARDS ||--o{ RENTAL_ITEMS : "один экземпляр — много позиций"
+```
+
+Прямой связи между `RENTALS` и `SNOWBOARDS` на диаграмме нет: она реализована через связующую таблицу `RENTAL_ITEMS`, которая хранит пару `rental_id` + `snowboard_id` и тариф `daily_rate`.
+
+---
+
+## 9. Проверка базы данных и ограничений
+
+### 9.1. Порядок загрузки
+
+Скрипты применяются по очереди: сначала схема, затем тестовые данные.
+
+```
+psql -U postgres -d snowbase -f schema.sql
+psql -U postgres -d snowbase -f seed.sql
+```
+
+`schema.sql` начинается с `DROP TABLE IF EXISTS ... CASCADE`, поэтому его можно запускать повторно. `seed.sql` начинается с `TRUNCATE ... RESTART IDENTITY CASCADE`, что позволяет перезаливать данные без конфликтов первичных ключей.
+
+### 9.2. Количество записей
+
+В каждой из 6 таблиц должно быть ровно по 25 записей.
+
+| Таблица | Ожидаемое количество | Проверочный запрос |
+|---------|----------------------|--------------------|
+| `clients` | 25 | `SELECT COUNT(*) FROM clients;` |
+| `employees` | 25 | `SELECT COUNT(*) FROM employees;` |
+| `snowboard_models` | 25 | `SELECT COUNT(*) FROM snowboard_models;` |
+| `snowboards` | 25 | `SELECT COUNT(*) FROM snowboards;` |
+| `rentals` | 25 | `SELECT COUNT(*) FROM rentals;` |
+| `rental_items` | 25 | `SELECT COUNT(*) FROM rental_items;` |
+
+Все шесть проверок можно выполнить одним запросом:
+
+```sql
+SELECT 'clients' AS table_name, COUNT(*) FROM clients
+UNION ALL SELECT 'employees', COUNT(*) FROM employees
+UNION ALL SELECT 'snowboard_models', COUNT(*) FROM snowboard_models
+UNION ALL SELECT 'snowboards', COUNT(*) FROM snowboards
+UNION ALL SELECT 'rentals', COUNT(*) FROM rentals
+UNION ALL SELECT 'rental_items', COUNT(*) FROM rental_items
+ORDER BY table_name;
+```
+
+Ожидаемый результат — шесть строк со значением `25`.
+
+### 9.3. Негативная проверка 1: нарушение FOREIGN KEY
+
+Пытаемся оформить аренду на несуществующего клиента `99999`. Внешний ключ `rentals.client_id` должен отклонить вставку.
+
+```sql
+INSERT INTO rentals (client_id, employee_id, opened_at, planned_return_at)
+VALUES (99999, 1, now(), now() + interval '1 day');
+```
+
+Ожидаемая ошибка:
+
+```
+ERROR:  insert or update on table "rentals" violates foreign key constraint "rentals_client_id_fkey"
+DETAIL:  Key (client_id)=(99999) is not present in table "clients".
+```
+
+Строка в `rentals` не появляется — ссылочная целостность работает.
+
+### 9.4. Негативная проверка 2: нарушение UNIQUE
+
+Пытаемся создать второго клиента с уже существующим телефоном `+79161234501` (это телефон клиента с `id = 1`). Ограничение `UNIQUE` на `clients.phone` должно отклонить вставку.
+
+```sql
+INSERT INTO clients (full_name, phone)
+VALUES ('Тестовый Дубликат', '+79161234501');
+```
+
+Ожидаемая ошибка:
+
+```
+ERROR:  duplicate key value violates unique constraint "clients_phone_key"
+DETAIL:  Key (phone)=(+79161234501) already exists.
+```
+
+Дубликат клиента не создаётся — уникальность телефона работает. Обе негативные проверки можно выполнять в транзакции с последующим `ROLLBACK`, чтобы гарантированно не менять тестовый набор данных.
