@@ -198,7 +198,7 @@ SnowBase — это внутренний веб-интерфейс (рабоче
 | `note` 		 | `text` 				 | — 						 | Ограничение длины до 500 символов 															 | Да 				|
 | — 			 | — 					 | — 						 | UNIQUE по комбинации (`rental_id`, `snowboard_id`) — один экземпляр не дублируется в договоре | — 				|
 
-> Правило «одна активная аренда на экземпляр» обеспечивается логикой приложения: оператор может выбрать только доску со статусом «свободен», а при выдаче она переводится в «в прокате» в той же транзакции. Средствами БД дополнительно гарантируется уникальность пары (`rental_id`, `snowboard_id`); при необходимости правило можно усилить триггером.
+> Частичный уникальный индекс в PostgreSQL не может ссылаться на статус договора из соседней таблицы rentals, поэтому защита от выдачи одной доски в две активные аренды обеспечивается транзакционно на уровне приложения: строка экземпляра блокируется через SELECT ... FROM snowboards WHERE id = $1 FOR UPDATE, проверяется статус 'свободен', создаётся позиция в rental_items и обновляется статус доски на 'в прокате'. На уровне БД дополнительно гарантируется уникальность пары (rental_id, snowboard_id), а при необходимости правило можно усилить триггером BEFORE INSERT OR UPDATE.
 
 ---
 
@@ -370,78 +370,42 @@ erDiagram
 
 ---
 
-## 9. Проверка базы данных и ограничений
+## 9. Проверка схемы и данных (PostgreSQL 17)
 
-### 9.1. Порядок загрузки
+Скрипты `schema.sql` (86 мс) и `seed.sql` (85 мс) выполнены на чистой базе данных `snowbase_db` в **PostgreSQL 17** без ошибок.
 
-Скрипты применяются по очереди: сначала схема, затем тестовые данные.
-
-```
-psql -U postgres -d snowbase -f schema.sql
-psql -U postgres -d snowbase -f seed.sql
-```
-
-`schema.sql` начинается с `DROP TABLE IF EXISTS ... CASCADE`, поэтому его можно запускать повторно. `seed.sql` начинается с `TRUNCATE ... RESTART IDENTITY CASCADE`, что позволяет перезаливать данные без конфликтов первичных ключей.
-
-### 9.2. Количество записей
-
-В каждой из 6 таблиц должно быть ровно по 25 записей.
-
-| Таблица | Ожидаемое количество | Проверочный запрос |
-|---------|----------------------|--------------------|
-| `clients` | 25 | `SELECT COUNT(*) FROM clients;` |
-| `employees` | 25 | `SELECT COUNT(*) FROM employees;` |
-| `snowboard_models` | 25 | `SELECT COUNT(*) FROM snowboard_models;` |
-| `snowboards` | 25 | `SELECT COUNT(*) FROM snowboards;` |
-| `rentals` | 25 | `SELECT COUNT(*) FROM rentals;` |
-| `rental_items` | 25 | `SELECT COUNT(*) FROM rental_items;` |
-
-Все шесть проверок можно выполнить одним запросом:
+### 9.1. Проверка количества записей
 
 ```sql
-SELECT 'clients' AS table_name, COUNT(*) FROM clients
+SELECT 'clients' AS table_name, COUNT(*) AS rows_count FROM clients
 UNION ALL SELECT 'employees', COUNT(*) FROM employees
 UNION ALL SELECT 'snowboard_models', COUNT(*) FROM snowboard_models
 UNION ALL SELECT 'snowboards', COUNT(*) FROM snowboards
 UNION ALL SELECT 'rentals', COUNT(*) FROM rentals
-UNION ALL SELECT 'rental_items', COUNT(*) FROM rental_items
-ORDER BY table_name;
+UNION ALL SELECT 'rental_items', COUNT(*) FROM rental_items;
 ```
 
-Ожидаемый результат — шесть строк со значением `25`.
+**Фактический результат:** во всех 6 таблицах загружено ровно по **25 записей**.
 
-### 9.3. Негативная проверка 1: нарушение FOREIGN KEY
+### 9.2. Негативные тесты (проверка ограничений целостности)
 
-Пытаемся оформить аренду на несуществующего клиента `99999`. Внешний ключ `rentals.client_id` должен отклонить вставку.
+1. **Нарушение уникальности (`UNIQUE`, `SQL state: 23505`):**
+   ```sql
+   INSERT INTO snowboards (model_id, inventory_number)
+   SELECT model_id, inventory_number FROM snowboards LIMIT 1;
+   ```
+   **Результат БД:** `ERROR: повторяющееся значение ключа нарушает ограничение уникальности "snowboards_inventory_number_key". Detail: Ключ "(inventory_number)=(SB-001)" уже существует.`
 
-```sql
-INSERT INTO rentals (client_id, employee_id, opened_at, planned_return_at)
-VALUES (99999, 1, now(), now() + interval '1 day');
-```
+2. **Нарушение внешнего ключа (`FOREIGN KEY`, `SQL state: 23503`):**
+   ```sql
+   INSERT INTO rental_items (rental_id, snowboard_id, daily_rate)
+   VALUES (1, 9999, 1500.00);
+   ```
+   **Результат БД:** `ERROR: INSERT или UPDATE в таблице "rental_items" нарушает ограничение внешнего ключа "rental_items_snowboard_id_fkey". Detail: Ключ (snowboard_id)=(9999) отсутствует в таблице "snowboards".`
 
-Ожидаемая ошибка:
-
-```
-ERROR:  insert or update on table "rentals" violates foreign key constraint "rentals_client_id_fkey"
-DETAIL:  Key (client_id)=(99999) is not present in table "clients".
-```
-
-Строка в `rentals` не появляется — ссылочная целостность работает.
-
-### 9.4. Негативная проверка 2: нарушение UNIQUE
-
-Пытаемся создать второго клиента с уже существующим телефоном `+79161234501` (это телефон клиента с `id = 1`). Ограничение `UNIQUE` на `clients.phone` должно отклонить вставку.
-
-```sql
-INSERT INTO clients (full_name, phone)
-VALUES ('Тестовый Дубликат', '+79161234501');
-```
-
-Ожидаемая ошибка:
-
-```
-ERROR:  duplicate key value violates unique constraint "clients_phone_key"
-DETAIL:  Key (phone)=(+79161234501) already exists.
-```
-
-Дубликат клиента не создаётся — уникальность телефона работает. Обе негативные проверки можно выполнять в транзакции с последующим `ROLLBACK`, чтобы гарантированно не менять тестовый набор данных.
+3. **Нарушение обязательности поля (`NOT NULL`, `SQL state: 23502`):**
+   ```sql
+   INSERT INTO rental_items (rental_id, snowboard_id)
+   VALUES (1, 9999);
+   ```
+   **Результат БД:** `ERROR: значение NULL в столбце "daily_rate" отношения "rental_items" нарушает ограничение NOT NULL.`
