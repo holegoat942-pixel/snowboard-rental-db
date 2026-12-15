@@ -198,7 +198,7 @@ SnowBase — это внутренний веб-интерфейс (рабоче
 | `note` 		 | `text` 				 | — 						 | Ограничение длины до 500 символов 															 | Да 				|
 | — 			 | — 					 | — 						 | UNIQUE по комбинации (`rental_id`, `snowboard_id`) — один экземпляр не дублируется в договоре | — 				|
 
-> Дополнительно для правила «одна активная аренда на экземпляр» используется частичная уникальность: среди позиций, чей договор ещё не закрыт, значение `snowboard_id` не повторяется. Это страхует от гонки, когда два оператора одновременно пытаются выдать одну и ту же доску.
+> Частичный уникальный индекс в PostgreSQL не может ссылаться на статус договора из соседней таблицы rentals, поэтому защита от выдачи одной доски в две активные аренды обеспечивается транзакционно на уровне приложения: строка экземпляра блокируется через SELECT ... FROM snowboards WHERE id = $1 FOR UPDATE, проверяется статус 'свободен', создаётся позиция в rental_items и обновляется статус доски на 'в прокате'. На уровне БД дополнительно гарантируется уникальность пары (rental_id, snowboard_id), а при необходимости правило можно усилить триггером BEFORE INSERT OR UPDATE.
 
 ---
 
@@ -294,3 +294,118 @@ SnowBase — это внутренний веб-интерфейс (рабоче
 - **3NF** — устранены транзитивные зависимости: характеристики модели не зависят от договора, статус экземпляра не зависит от аренды, данные клиента и сотрудника не дублируются в договоре.
 
 Такая структура позволяет независимо менять справочник моделей, состояние склада и историю аренд, не порождая противоречий, и при этом отвечать на вопрос отчёта о просроченных арендах простым соединением `rentals`, `clients`, `rental_items` и `snowboards`.
+
+---
+
+## 8. ER-диаграмма базы данных
+
+На диаграмме показаны все 6 таблиц, их ключевые поля и связи. Обозначения: `PK` — первичный ключ, `FK` — внешний ключ, `UK` — уникальное поле; символ `||--o{` означает связь «один ко многим».
+
+```mermaid
+erDiagram
+    CLIENTS {
+        bigint id PK
+        text full_name
+        varchar phone UK
+        varchar email UK
+        date birth_date
+        timestamptz created_at
+    }
+
+    EMPLOYEES {
+        bigint id PK
+        text full_name
+        varchar phone UK
+        varchar email UK
+        varchar position
+        date hired_at
+        boolean is_active
+    }
+
+    SNOWBOARD_MODELS {
+        bigint id PK
+        varchar brand
+        varchar model_name
+        varchar board_type
+        smallint length_cm
+        smallint stiffness
+    }
+
+    SNOWBOARDS {
+        bigint id PK
+        bigint model_id FK
+        varchar inventory_number UK
+        varchar status
+        date purchase_date
+        date last_service_at
+    }
+
+    RENTALS {
+        bigint id PK
+        bigint client_id FK
+        bigint employee_id FK
+        varchar status
+        timestamptz opened_at
+        timestamptz planned_return_at
+        timestamptz actual_return_at
+        numeric deposit
+        numeric total_amount
+    }
+
+    RENTAL_ITEMS {
+        bigint id PK
+        bigint rental_id FK
+        bigint snowboard_id FK
+        numeric daily_rate
+    }
+
+    SNOWBOARD_MODELS ||--o{ SNOWBOARDS : "одна модель — много экземпляров"
+    CLIENTS ||--o{ RENTALS : "один клиент — много аренд"
+    EMPLOYEES ||--o{ RENTALS : "один сотрудник — много аренд"
+    RENTALS ||--o{ RENTAL_ITEMS : "один договор — много позиций"
+    SNOWBOARDS ||--o{ RENTAL_ITEMS : "один экземпляр — много позиций"
+```
+
+Прямой связи между `RENTALS` и `SNOWBOARDS` на диаграмме нет: она реализована через связующую таблицу `RENTAL_ITEMS`, которая хранит пару `rental_id` + `snowboard_id` и тариф `daily_rate`.
+
+---
+
+## 9. Проверка схемы и данных (PostgreSQL 17)
+
+Скрипты `schema.sql` (86 мс) и `seed.sql` (85 мс) выполнены на чистой базе данных `snowbase_db` в **PostgreSQL 17** без ошибок.
+
+### 9.1. Проверка количества записей
+
+```sql
+SELECT 'clients' AS table_name, COUNT(*) AS rows_count FROM clients
+UNION ALL SELECT 'employees', COUNT(*) FROM employees
+UNION ALL SELECT 'snowboard_models', COUNT(*) FROM snowboard_models
+UNION ALL SELECT 'snowboards', COUNT(*) FROM snowboards
+UNION ALL SELECT 'rentals', COUNT(*) FROM rentals
+UNION ALL SELECT 'rental_items', COUNT(*) FROM rental_items;
+```
+
+**Фактический результат:** во всех 6 таблицах загружено ровно по **25 записей**.
+
+### 9.2. Негативные тесты (проверка ограничений целостности)
+
+1. **Нарушение уникальности (`UNIQUE`, `SQL state: 23505`):**
+   ```sql
+   INSERT INTO snowboards (model_id, inventory_number)
+   SELECT model_id, inventory_number FROM snowboards LIMIT 1;
+   ```
+   **Результат БД:** `ERROR: повторяющееся значение ключа нарушает ограничение уникальности "snowboards_inventory_number_key". Detail: Ключ "(inventory_number)=(SB-001)" уже существует.`
+
+2. **Нарушение внешнего ключа (`FOREIGN KEY`, `SQL state: 23503`):**
+   ```sql
+   INSERT INTO rental_items (rental_id, snowboard_id, daily_rate)
+   VALUES (1, 9999, 1500.00);
+   ```
+   **Результат БД:** `ERROR: INSERT или UPDATE в таблице "rental_items" нарушает ограничение внешнего ключа "rental_items_snowboard_id_fkey". Detail: Ключ (snowboard_id)=(9999) отсутствует в таблице "snowboards".`
+
+3. **Нарушение обязательности поля (`NOT NULL`, `SQL state: 23502`):**
+   ```sql
+   INSERT INTO rental_items (rental_id, snowboard_id)
+   VALUES (1, 9999);
+   ```
+   **Результат БД:** `ERROR: значение NULL в столбце "daily_rate" отношения "rental_items" нарушает ограничение NOT NULL.`
