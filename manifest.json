@@ -1,0 +1,9 @@
+{
+  "name": "SnowBase — Пульт оператора",
+  "short_name": "SnowBase",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0a0c11",
+  "theme_color": "#7FD4FF",
+  "icons": []
+}

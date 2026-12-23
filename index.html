@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SnowBase — Пульт оператора</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0a0c11" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar__brand">
+      <span class="mark">SB</span>
+      <div>
+        <b>SnowBase</b>
+        <small>Пульт оператора</small>
+      </div>
+    </div>
+
+    <nav class="sidebar__nav">
+      <a href="#" data-view="dashboard" class="is-active"><i>▪</i>Дашборд</a>
+      <a href="#" data-view="terminal"><i>▤</i>Терминал</a>
+      <a href="#" data-view="catalog"><i>▦</i>Каталог</a>
+      <a href="#" data-view="inspector"><i>◆</i>Инспектор</a>
+      <a href="#" data-view="clients"><i>◉</i>Клиенты</a>
+      <a href="#" data-view="reports"><i>▥</i>Отчёты</a>
+      <a href="#" data-view="audit"><i>⌗</i>Аудит</a>
+    </nav>
+
+    <div class="sidebar__foot">
+      <div class="shift">
+        <span class="dot"></span>
+        <div>
+          <b>Смена активна</b>
+          <small id="nav-counter">19 / 25 свободны</small>
+        </div>
+      </div>
+      <div class="user">
+        <div>
+          <b id="user-name">Пётр Савельев</b>
+          <small>оператор</small>
+        </div>
+        <select id="sel-role" class="mini-select" title="Роль">
+          <option value="operator">Оператор</option>
+          <option value="senior">Ст. оп.</option>
+          <option value="admin">Админ</option>
+        </select>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="btn-menu" id="btn-menu" aria-label="Меню">☰</button>
+      <div class="search-wrap">
+        <span class="search-ico">⌕</span>
+        <input class="search" id="top-search" placeholder="Поиск: SB-014, клиент, № договора..." autocomplete="off" />
+        <kbd class="search-kbd">Ctrl K</kbd>
+      </div>
+      <div class="topbar__right">
+        <span class="clock" id="nav-clock">--:--</span>
+        <button type="button" class="icon" id="btn-theme" title="Тема">◐</button>
+        <button type="button" class="icon" id="btn-sound" title="Звук">♪</button>
+        <button type="button" class="icon" id="btn-import" title="Импорт JSON">⤒</button>
+        <button type="button" class="icon" id="btn-backup" title="Экспорт JSON">⤓</button>
+        <button type="button" class="icon" id="btn-reset" title="Сброс к seed">⟲</button>
+      </div>
+    </header>
+
+    <main class="views">
+      <!-- ДАШБОРД -->
+      <section class="view" data-view="dashboard">
+        <div class="view__head">
+          <h1>Дашборд смены</h1>
+          <span class="view__sub" id="dash-sub">—</span>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><span>Всего</span><b id="kpi-total">25</b></div>
+          <div class="kpi-card kpi-card--free"><span>Свободно</span><b id="kpi-free">19</b></div>
+          <div class="kpi-card kpi-card--rented"><span>В прокате</span><b id="kpi-rented">4</b></div>
+          <div class="kpi-card"><span>Обслуживание</span><b id="kpi-service">1</b></div>
+          <div class="kpi-card"><span>Списано</span><b id="kpi-retired">1</b></div>
+          <div class="kpi-card kpi-card--overdue"><span>Просрочено</span><b id="kpi-overdue">0</b></div>
+        </div>
+
+        <div class="fleet-load">
+          <div class="fleet-load__head"><span>Загрузка парка</span><b id="fleet-load-value">0%</b></div>
+          <div class="fleet-load__bar"><i id="fleet-load-fill"></i></div>
+        </div>
+
+        <div class="dash-grid">
+          <div class="panel">
+            <div class="panel__head"><h2>Оповещения</h2></div>
+            <div class="panel__body" id="dash-alerts"></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Быстрые действия</h2></div>
+            <div class="panel__body">
+              <div class="quick-actions">
+                <button type="button" class="qa qa--primary" data-goto="terminal">+ Выдать доску</button>
+                <button type="button" class="qa" data-goto="catalog">Каталог</button>
+                <button type="button" class="qa" data-goto="clients">Клиенты</button>
+                <button type="button" class="qa" data-goto="reports">Отчёты</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel__head"><h2>Последние события</h2></div>
+          <div class="panel__body" id="dash-recent"></div>
+        </div>
+      </section>
+
+      <!-- ТЕРМИНАЛ -->
+      <section class="view" data-view="terminal" hidden>
+        <div class="view__head">
+          <h1>Терминал выдачи</h1>
+          <span class="view__sub">Округление вверх каждых 24 ч (минимум 1 день)</span>
+        </div>
+
+        <div class="terminal-grid">
+          <div class="panel">
+            <div class="panel__head"><h2>Оформление договора</h2></div>
+            <div class="panel__body">
+              <form id="rent-form" class="form" novalidate>
+                <div class="field">
+                  <label for="sel-board">Сноуборды <small>(Ctrl/Shift для нескольких)</small></label>
+                  <select id="sel-board" multiple size="6"></select>
+                  <div id="board-empty" class="empty-note" hidden>Нет свободных сноубордов</div>
+                </div>
+
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="sel-emp">Сотрудник</label>
+                    <select id="sel-emp">
+                      <option value="Пётр Савельев">Пётр Савельев · оператор</option>
+                      <option value="Елена Кузьмина">Елена Кузьмина · ст. оператор</option>
+                      <option value="Дмитрий Орлов">Дмитрий Орлов · оператор</option>
+                      <option value="Анна Белова">Анна Белова · оператор</option>
+                      <option value="Никита Сорокин">Никита Сорокин · администратор</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="inp-client">Клиент</label>
+                    <input id="inp-client" type="text" list="clients-list" value="Полина Григорьева" required />
+                    <datalist id="clients-list"></datalist>
+                  </div>
+                </div>
+
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="inp-start">Выдача</label>
+                    <input id="inp-start" type="datetime-local" value="2026-12-10T10:00" required />
+                  </div>
+                  <div class="field">
+                    <label for="inp-end">Плановый возврат</label>
+                    <input id="inp-end" type="datetime-local" value="2026-12-13T10:00" required />
+                  </div>
+                </div>
+
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="inp-dep">Залог, ₽</label>
+                    <input id="inp-dep" type="number" value="4000" min="0" step="500" required />
+                  </div>
+                  <div class="field">
+                    <label>К оплате</label>
+                    <div class="calc-box">
+                      <span id="calc-formula">—</span>
+                      <b id="calc-total">—</b>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="inp-note">Комментарий</label>
+                  <input id="inp-note" type="text" placeholder="Например: клиент попросил инструктаж" />
+                </div>
+
+                <button type="submit" id="btn-submit" class="btn btn--primary">Зафиксировать выдачу</button>
+                <div id="form-msg" class="msg" aria-live="polite"></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel__head">
+              <h2>Договоры смены</h2>
+              <div class="panel__tools">
+                <input id="log-search" type="search" placeholder="Поиск..." />
+                <div class="pills" id="log-filters">
+                  <button type="button" class="pill is-on" data-status="all">Все</button>
+                  <button type="button" class="pill" data-status="open">Открытые</button>
+                  <button type="button" class="pill" data-status="closed">Закрытые</button>
+                  <button type="button" class="pill" data-status="canceled">Отменённые</button>
+                </div>
+                <button type="button" class="ghost-btn" id="btn-csv-log">CSV</button>
+                <b id="shift-count" class="count-inline">3</b>
+              </div>
+            </div>
+            <div class="panel__body panel__body--flush">
+              <div id="shift-list" class="shift-list"></div>
+              <div id="log-empty" class="empty-state" hidden>
+                <b>Договоров не найдено</b>
+                <span>Измените фильтр или поиск.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- КАТАЛОГ -->
+      <section class="view" data-view="catalog" hidden>
+        <div class="view__head">
+          <h1>Каталог сноубордов</h1>
+          <span class="view__sub" id="cat-count">25 из 25</span>
+        </div>
+
+        <div class="toolbar">
+          <input id="cat-search" type="search" placeholder="Поиск по номеру, бренду, модели, типу..." />
+          <div class="pills" id="cat-filters">
+            <button type="button" class="pill is-on" data-filter="all">Все</button>
+            <button type="button" class="pill" data-filter="свободен">Свободны</button>
+            <button type="button" class="pill" data-filter="в прокате">В прокате</button>
+            <button type="button" class="pill" data-filter="на обслуживании">Обслуживание</button>
+            <button type="button" class="pill" data-filter="списан">Списаны</button>
+          </div>
+          <button type="button" class="ghost-btn" id="btn-csv-catalog">CSV</button>
+        </div>
+
+        <div id="catalog-grid" class="cat-grid"></div>
+        <div id="catalog-empty" class="empty-state" hidden>
+          <b>Ничего не найдено</b>
+          <span>Попробуйте изменить запрос или сбросить фильтры.</span>
+          <button type="button" class="btn btn--ghost" id="btn-reset-filters">Сбросить фильтры</button>
+        </div>
+      </section>
+
+      <!-- ИНСПЕКТОР -->
+      <section class="view" data-view="inspector" hidden>
+        <div class="view__head">
+          <h1>Инспектор экземпляра</h1>
+          <span class="view__sub">Выберите доску — обновится 3D и история</span>
+        </div>
+
+        <div class="inspector-grid">
+          <div class="panel panel--canvas">
+            <div class="canvas" id="canvas-wrap"></div>
+            <button type="button" class="canvas__pause" id="btn-pause3d" title="Пауза">⏸</button>
+            <div class="canvas__fallback" id="webgl-fallback">
+              <div class="fallback__board"></div>
+            </div>
+          </div>
+
+          <div class="inspector-info">
+            <div class="panel">
+              <div class="panel__head">
+                <h2>Параметры</h2>
+                <select id="sel-inspect" class="mini-select" style="width:auto"></select>
+              </div>
+              <div class="panel__body">
+                <div class="info-grid">
+                  <div><span>Экземпляр</span><b id="st-code">—</b></div>
+                  <div><span>Модель</span><b id="st-model">—</b></div>
+                  <div><span>Статус</span><b id="st-label">—</b></div>
+                  <div><span>Параметры</span><b id="st-specs">—</b></div>
+                  <div><span>Тариф</span><b id="st-act">—</b></div>
+                  <div><span>Плановое ТО</span><b id="st-service">—</b></div>
+                </div>
+                <div class="row" style="margin-top:12px">
+                  <button type="button" class="ghost-btn" id="btn-service">На обслуживание</button>
+                  <button type="button" class="ghost-btn" id="btn-retire">Списать</button>
+                  <button type="button" class="ghost-btn" id="btn-restore">Вернуть в строй</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-top:12px">
+              <div class="panel__head"><h2>История экземпляра</h2></div>
+              <div class="panel__body panel__body--flush">
+                <div id="board-history" class="history"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- КЛИЕНТЫ -->
+      <section class="view" data-view="clients" hidden>
+        <div class="view__head">
+          <h1>Клиенты</h1>
+          <span class="view__sub">История аренды и чёрный список</span>
+        </div>
+        <div class="clients-grid" id="clients-grid"></div>
+      </section>
+
+      <!-- ОТЧЁТЫ -->
+      <section class="view" data-view="reports" hidden>
+        <div class="view__head">
+          <h1>Отчёты</h1>
+          <span class="view__sub">Сводка по смене</span>
+        </div>
+        <div class="reports-grid">
+          <div class="panel">
+            <div class="panel__head"><h2>Просрочки выше средней</h2></div>
+            <div class="panel__body panel__body--flush"><div id="report-overdue" class="report-table"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Итоги по сотрудникам</h2></div>
+            <div class="panel__body panel__body--flush"><div id="report-employees" class="report-table"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Лента событий</h2></div>
+            <div class="panel__body panel__body--flush"><div id="report-events" class="report-table"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Статусы парка</h2></div>
+            <div class="panel__body panel__body--flush"><div id="report-status" class="report-table"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Топ-5 досок</h2></div>
+            <div class="panel__body panel__body--flush"><div id="report-top" class="report-table"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Выдачи за 14 дней</h2></div>
+            <div class="panel__body"><div id="report-spark" class="spark"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- АУДИТ -->
+      <section class="view" data-view="audit" hidden>
+        <div class="view__head">
+          <h1>Аудит</h1>
+          <button type="button" class="ghost-btn" id="btn-clear-audit">Очистить</button>
+        </div>
+        <div class="panel">
+          <div class="panel__body panel__body--flush">
+            <div id="audit-list" class="audit-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="print-area" class="print-area" aria-hidden="true"></div>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal__backdrop" data-close="1"></div>
+    <div class="modal__box" role="dialog" aria-modal="true">
+      <button type="button" class="modal__close" data-close="1">×</button>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <div id="search-palette" class="palette" hidden>
+    <div class="palette__backdrop" data-close="1"></div>
+    <div class="palette__box">
+      <input id="palette-input" type="search" placeholder="Поиск: доска, клиент, договор..." autocomplete="off" />
+      <div id="palette-results" class="palette__results"></div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <div id="hotkeys-help" class="modal" hidden>
+    <div class="modal__backdrop" data-close="1"></div>
+    <div class="modal__box modal__box--sm">
+      <button type="button" class="modal__close" data-close="1">×</button>
+      <div class="modal__content">
+        <span class="eyebrow">Горячие клавиши</span>
+        <h2>Шпаргалка</h2>
+        <div class="hotkeys">
+          <div><kbd>F</kbd> — поиск каталога</div>
+          <div><kbd>N</kbd> — терминал выдачи</div>
+          <div><kbd>Ctrl</kbd>+<kbd>K</kbd> — глобальный поиск</div>
+          <div><kbd>1</kbd>–<kbd>5</kbd> — фильтры каталога</div>
+          <div><kbd>Ctrl</kbd>+<kbd>Enter</kbd> — отправить форму</div>
+          <div><kbd>Esc</kbd> — сброс / закрыть</div>
+          <div><kbd>?</kbd> — эта шпаргалка</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
